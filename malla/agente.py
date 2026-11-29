@@ -106,6 +106,16 @@ ROLES = {
             "sostiene."
         ),
         "vecino": "defensor",
+        # SOLO EL INVESTIGADOR CONSULTA AL AGENTE DE SCORING, y es deliberado.
+        #
+        # El problema era que las dos rondas de debate se parecian demasiado:
+        # los dos agentes llamaban a las MISMAS herramientas y recibian lo
+        # mismo, asi que no tenian de que discrepar. Dos monologos de acuerdo.
+        #
+        # Con el score solo de este lado aparece un desacuerdo real -un numero
+        # contra una explicacion documentada-, que ademas es la discusion que
+        # tienen los equipos de cumplimiento de verdad.
+        "scoring": True,
     },
     "defensor": {
         "tarjeta": "defensor.json",
@@ -128,6 +138,32 @@ ROLES = {
             "sostiene."
         ),
         "vecino": None,
+        # El defensor NO lo ve. Su fuerza es el contexto que el modelo no
+        # puede tener: una factura declarada explica un patron que al modelo
+        # solo le parece sospechoso.
+        "scoring": False,
+    },
+}
+
+# La herramienta que ve el investigador y el defensor no.
+#
+# NO ES MCP: por dentro es un salto lateral A2A al agente de scoring. Se le
+# presenta al modelo como una herramienta mas porque es como sabe pedir
+# cosas, pero el paquete que sale es un mensaje entre agentes -y por eso
+# Cilium y Hubble dibujan una arista nueva, investigador -> agente-scoring-.
+#
+# Ese detalle es ademas la mejor version de la lamina de los dos protocolos:
+# para el modelo las dos cosas se piden igual; para la red son distintas.
+TOOL_SCORING = {
+    "type": "function",
+    "function": {
+        "name": "consulta_scoring",
+        "description": (
+            "Pide al agente de scoring un riesgo de 0 a 1 para esta alerta, "
+            "con la contribucion de cada variable. Es un modelo estadistico "
+            "entrenado, NO un juicio: devuelve tambien su precision medida. "
+            "Usalo despues de haber recogido la evidencia."),
+        "parameters": {"type": "object", "properties": {}, "required": []},
     },
 }
 
@@ -337,6 +373,11 @@ class Agente:
         cada turno empezaba de cero y el debate era una objecion sin respuesta.
         """
         llamadas = []
+        # La evidencia que se va recogiendo, en la forma que el agente de
+        # scoring espera. Se llena con lo que DEVUELVEN las herramientas, no
+        # con otra consulta: pedir lo mismo dos veces sumaria segundos a una
+        # deliberacion que ya dura ~78 s, y podria devolver algo distinto.
+        evidencia: dict = {}
         # Un contador POR TAREA. Es lo que hace que "esta alerta costo X" sea
         # cierto, que es justo lo que promete el abstract de la sesion.
         consumo = {"tokens.prompt": 0, "tokens.completion": 0}
@@ -348,6 +389,9 @@ class Agente:
                               "parameters": h.input_schema}}
                 for h in catalogo.tools
             ]
+            # La asimetria, en una linea. Ver TOOL_SCORING y la nota de ROLES.
+            if self.cfg.get("scoring"):
+                herramientas.append(TOOL_SCORING)
             encargo = tarea
             if dicho:
                 # El debate hasta aqui, para que el agente responda a lo ultimo
@@ -397,12 +441,17 @@ class Agente:
                     with trazas.span_tool(self.tracer, t.function.name,
                                           t.id, args) as span_h:
                         try:
-                            res = await mcp.call_tool(t.function.name, args)
+                            if t.function.name == "consulta_scoring":
+                                # No va por MCP: es A2A. Ver TOOL_SCORING.
+                                txt = await self.consultar_scoring(evidencia)
+                            else:
+                                res = await mcp.call_tool(t.function.name, args)
+                                txt = resultado_mcp_a_texto(res)
                         except Exception as e:
                             trazas.anotar_error(span_h, e)
                             raise
-                        txt = resultado_mcp_a_texto(res)
                         trazas.anotar_resultado_tool(span_h, txt)
+                    self._guardar_evidencia(evidencia, t.function.name, txt)
                     print(f"  [{self.rol}] MCP <- {txt[:160]}", flush=True)
                     llamadas.append({"tool": t.function.name, "args": args,
                                      "resultado": txt[:600],
@@ -445,6 +494,80 @@ class Agente:
 
         return {"agente": self.rol, "texto": respuesta.content or "",
                 "herramientas_usadas": llamadas, "consumo": consumo}
+
+    # -- la evidencia, para poder puntuarla ---------------------------------
+    @staticmethod
+    def _guardar_evidencia(acumulada: dict, tool: str, txt: str) -> None:
+        """
+        Guarda lo que devolvio cada herramienta en la forma que espera
+        modelo/variables.py.
+
+        Va con un try amplio a proposito: esto alimenta una funcion
+        AUXILIAR. Si una herramienta devuelve algo que no se puede leer, el
+        scoring saldra peor informado -y lo dira, porque las variables que le
+        falten valen 0-, pero la deliberacion no se cae por ello. Un agente
+        que se muere porque no pudo puntuar seria peor que uno que puntua con
+        menos datos.
+        """
+        try:
+            d = json.loads(txt)
+        except Exception:
+            return
+        if not isinstance(d, dict):
+            return
+        if tool == "contexto_alerta":
+            acumulada["alerta"] = d
+        elif tool == "consulta_historial":
+            acumulada["eventos"] = d.get("eventos") or []
+        elif tool == "lista_sancionados":
+            acumulada["listas"] = d.get("listas") or []
+        elif tool == "perfil_sujeto":
+            acumulada["sujeto"] = d
+
+    async def consultar_scoring(self, evidencia: dict) -> str:
+        """
+        El salto lateral al agente de scoring. Mismo protocolo que el salto al
+        vecino: A2A sobre HTTP, con el contexto de traza en las cabeceras.
+
+        La diferencia es lo que viaja: aqui no va prosa, va la EVIDENCIA. El
+        sobre A2A lleva carga estructurada, y eso se ve en Splunk y en la
+        interfaz.
+        """
+        import urllib.request   # local, igual que en consultar_al_vecino
+
+        base = os.getenv("URL_SCORING",
+                         "http://agente-scoring.agentes.svc.cluster.local:7013")
+        peticion = {
+            "jsonrpc": "2.0", "id": str(uuid.uuid4())[:8],
+            "method": "message/send",
+            "params": {"message": {
+                "role": "user", "kind": "message",
+                "messageId": str(uuid.uuid4())[:8],
+                "parts": [{"kind": "text", "text": "Puntua esta alerta."}],
+                "metadata": {"evidencia": evidencia},
+            }},
+        }
+        print(f"\n  >>> SALTO LATERAL: {self.rol} --A2A--> agente-scoring",
+              flush=True)
+        sobre("sale", f"{self.rol} -> agente-scoring", peticion)
+        cuerpo = json.dumps(peticion).encode()
+        cab = trazas.inyectar({"Content-Type": "application/json"})
+        req = urllib.request.Request(f"{base}/a2a", data=cuerpo, headers=cab,
+                                     method="POST")
+        try:
+            respuesta = await asyncio.to_thread(
+                lambda: json.loads(urllib.request.urlopen(req, timeout=20).read()))
+        except Exception as e:
+            # Se devuelve como TEXTO y no como excepcion: el modelo tiene que
+            # enterarse de que no pudo puntuar, para no afirmar un numero que
+            # nunca recibio. Es la misma leccion de la linea que se cayo del
+            # bucle de herramientas.
+            return (f"El agente de scoring no respondio ({type(e).__name__}). "
+                    f"No hay riesgo calculado: no afirmes ninguno.")
+        sobre("entra", f"agente-scoring -> {self.rol}", respuesta)
+        partes = respuesta.get("result", {}).get("parts", [])
+        return next((p.get("text", "") for p in partes
+                     if p.get("kind") == "text"), "(sin texto)")
 
     # -- el salto lateral --------------------------------------------------
     async def consultar_al_vecino(self, dicho: list, tarea: str) -> dict | None:

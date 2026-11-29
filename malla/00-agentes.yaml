@@ -60,6 +60,10 @@ data:
   # Rondas del debate. Cambiar esto y hacer `rollout restart` es mas rapido que
   # reconstruir la imagen: las variables se leen al arrancar el contenedor.
   RONDAS_DEBATE: "2"
+  # El agente de scoring. Solo el investigador lo usa -la asimetria esta en
+  # ROLES, no aqui-, pero la variable va en el ConfigMap comun porque los
+  # tres salen de la misma imagen.
+  URL_SCORING: "http://agente-scoring.agentes.svc.cluster.local:7013"
 
 # ─── Investigador ────────────────────────────────────────────────────────────
 ---
