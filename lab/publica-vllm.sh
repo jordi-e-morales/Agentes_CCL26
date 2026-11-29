@@ -23,6 +23,7 @@
 # es justo lo que hace falta (cargar 18 GiB de pesos tarda minutos).
 #
 # Uso:  ./lab/publica-vllm.sh
+#       IP_VLLM=10.1.2.3 ./lab/publica-vllm.sh   <- el modelo esta en otra maquina
 
 set -euo pipefail
 NS=agentes
@@ -34,23 +35,50 @@ log() { echo ""; echo "=== $1"; }
 kubectl get nodes >/dev/null 2>&1 || {
   echo "El cluster no responde: corre ./lab/cluster-up.sh"; exit 1; }
 
-# El host, visto desde los pods de kind, es la puerta de enlace de la red Docker
-# del cluster. Se calcula, no se teclea.
+# DE DONDE SALE LA IP DEL MODELO: DOS CAMINOS.
 #
-# OJO: la red de kind es dual-stack. Hay que tomar la puerta IPv4, no la IPv6
-# (fc00:...): vLLM se publica con -p en IPv4, y un Endpoint IPv6 no lo alcanza.
-# Este detalle costo un rato en la v1 y por eso esta escrito.
-log "Calculando la IP del host, vista desde los pods"
-IP_HOST="$(docker network inspect "$RED_KIND" \
-  -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' \
-  | tr ' ' '\n' | grep -E '^[0-9]+\.' | head -1)"
+# Por defecto, vLLM corre en ESTE host y su IP se calcula. Con IP_VLLM se le
+# dice a mano, y entonces el modelo puede estar en otra maquina.
+#
+# IP_VLLM existe para poder levantar una SEGUNDA instancia de lab sin GPU,
+# apuntando al vLLM de la primera. Un 32B AWQ ocupa 18 GiB de pesos y tarda
+# minutos en cargar: pedir una segunda GPU solo para probar un cambio de codigo
+# es caro y lento. Lo de abajo no cambia nada mas — el Service 'vllm' sigue sin
+# selector y los agentes siguen llamando a http://vllm:8000 sin saber donde
+# esta.
+#
+#   IP_VLLM=10.1.2.3 ./lab/publica-vllm.sh
+#
+# Lo unico que hace falta del otro lado: que el 8000 sea alcanzable. El
+# `docker run -p 8000:8000` de vllm-up.sh ya publica en 0.0.0.0, asi que es
+# cuestion del grupo de seguridad, no de vLLM.
+if [ -n "${IP_VLLM:-}" ]; then
+  log "vLLM esta en OTRA maquina (dada a mano)"
+  IP_HOST="$IP_VLLM"
+  echo "  $IP_HOST:$PUERTO"
+  echo ""
+  echo "  OJO: este lab NO es independiente. Si esa maquina se apaga o su"
+  echo "       vLLM se reinicia, aqui no hay modelo. Para el dia del evento"
+  echo "       cada instancia necesita su propia GPU."
+else
+  # El host, visto desde los pods de kind, es la puerta de enlace de la red
+  # Docker del cluster. Se calcula, no se teclea.
+  #
+  # OJO: la red de kind es dual-stack. Hay que tomar la puerta IPv4, no la IPv6
+  # (fc00:...): vLLM se publica con -p en IPv4, y un Endpoint IPv6 no lo
+  # alcanza. Este detalle costo un rato en la v1 y por eso esta escrito.
+  log "Calculando la IP del host, vista desde los pods"
+  IP_HOST="$(docker network inspect "$RED_KIND" \
+    -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' \
+    | tr ' ' '\n' | grep -E '^[0-9]+\.' | head -1)"
 
-if [ -z "$IP_HOST" ]; then
-  echo "No pude calcular la IP del host en la red Docker '$RED_KIND'."
-  echo "Comprueba:  docker network inspect $RED_KIND"
-  exit 1
+  if [ -z "$IP_HOST" ]; then
+    echo "No pude calcular la IP del host en la red Docker '$RED_KIND'."
+    echo "Comprueba:  docker network inspect $RED_KIND"
+    exit 1
+  fi
+  echo "  $IP_HOST:$PUERTO"
 fi
-echo "  $IP_HOST:$PUERTO"
 
 # El Service lo define malla/00-agentes.yaml. Aqui solo se comprueba que exista,
 # porque un Endpoints sin su Service no sirve de nada y el error seria confuso.
