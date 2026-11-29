@@ -403,7 +403,7 @@ está corriendo). **Si `al_dia` es `false`, la imagen es vieja:**
 `./malla/agentes-up.sh`. Este desfase ya mordió tres veces y nunca da un error —
 da resultados viejos, que es peor.
 
-### 8. Splunk Observability (opcional)
+### 9. Splunk Observability (opcional)
 
 ```bash
 ./observabilidad/splunk-up.sh https://ingest.us1.observability.splunkcloud.com
@@ -516,6 +516,71 @@ bash seguridad/probar-l7.sh
 ```
 
 ---
+
+## Una segunda instancia, para probar sin romper la que funciona
+
+Para probar una rama (una tool nueva, un agente nuevo, una política nueva) sin
+tocar el lab que ya da el demo. **No es la migración**: es un banco de pruebas.
+
+### Por qué en otra máquina y no en otro cluster aquí
+
+Dos clusters de kind en el mismo host parece más barato y no lo es:
+
+- **Tetragon es por kernel, no por cluster.** Dos DaemonSets trazando el mismo
+  kernel, cada uno resolviendo etiquetas de pod contra *su* API server. El
+  SIGKILL es lo único que ya está verificado de punta a punta; no se pone sobre
+  terreno dudoso para ahorrar una VM.
+- **Todos los `port-forward` chocan**: 7010, 7011, 7012, 9000, 4318, 12001,
+  12002.
+- Cilium + Tetragon + Timescape (con su ClickHouse) × 2, en el host que además
+  sostiene vLLM.
+
+### La segunda instancia NO necesita GPU
+
+Puede apuntar al vLLM de la primera. Un 32B AWQ son 18 GiB de pesos y minutos
+de carga: pedir una segunda GPU para probar un cambio de código es caro y lento.
+
+El precio es honesto y hay que saberlo: **esa instancia no es independiente.**
+Si la primera se apaga, aquí no hay modelo. Y las dos comparten la concurrencia
+del motor (3.46x a 32k, `CLAUDE.md` §8), así que dos deliberaciones a la vez se
+encolan. Para probar de una en una, da igual.
+
+### El orden
+
+Igual que el de arriba, con **dos diferencias**:
+
+1. Se **salta el paso 1** (`vllm-up.sh`). No hay modelo que levantar aquí.
+2. En el paso del modelo se le dice dónde está:
+
+   ```bash
+   IP_VLLM=<ip-de-la-instancia-1> ./lab/publica-vllm.sh
+   ```
+
+   Esa variable la toman solos el `Endpoints` del Service `vllm`, **la política
+   de egreso de Cilium** y la pista de diagnóstico. La política es la trampa: sin
+   ella el egreso al modelo se queda en timeout y el síntoma no dice por qué.
+
+Lo que hace falta del otro lado: que el **8000 de la instancia 1 sea
+alcanzable**. El `docker run -p 8000:8000` ya publica en 0.0.0.0, así que es
+cuestión del grupo de seguridad. Para comprobarlo, desde la instancia 2:
+
+```bash
+curl -s http://<ip-de-la-instancia-1>:8000/v1/models | head -c 200
+```
+
+Si eso no responde, nada de lo de abajo va a funcionar y el error va a aparecer
+mucho más tarde, disfrazado de otra cosa.
+
+### Lo que sí necesita igual
+
+- **El token de Artifactory** para Isovalent (paso 2, camino B), o el respaldo
+  de imágenes de `~/isovalent-imagenes/*.tar` con `--solo-precargar`.
+- **Su propio Postgres, MCP, agentes y Collector.** Son pods: nacen con el
+  cluster.
+- Si quieres trazas, su propio token de ingesta de Splunk (paso 9). Los spans
+  van a caer en la misma organización, así que conviene distinguirlos por
+  `deployment.environment` antes de confundir las dos instancias en un mismo
+  tablero.
 
 ## Para la migración a la instancia final
 
