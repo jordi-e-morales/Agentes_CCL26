@@ -1,0 +1,66 @@
+# El agente de scoring en el cluster.
+#
+# Lleva `rol: agente` como los otros tres, y eso es deliberado: las politicas
+# de Cilium y la TracingPolicy de Tetragon seleccionan por esa etiqueta, asi
+# que este agente queda gobernado por las mismas reglas sin escribir ninguna
+# nueva. Un agente que no habla modelo de lenguaje no merece menos control:
+# merece el mismo.
+#
+# Lleva ademas `motor: sklearn`, que no gobierna nada y sirve para enseñar:
+# en Hubble UI y en Headlamp se ve, al lado de los otros, que este es de otra
+# clase.
+#
+# Desplegar:  ./modelo/scoring-up.sh
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agente-scoring
+  namespace: agentes
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: agente-scoring}
+  template:
+    metadata:
+      labels: {app: agente-scoring, rol: agente, motor: sklearn}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: agente-scoring
+          image: ccl26/scoring:dev
+          imagePullPolicy: Never
+          envFrom:
+            - configMapRef: {name: endpoints}
+          ports:
+            - {containerPort: 7013, name: a2a}
+          readinessProbe:
+            httpGet: {path: /salud, port: 7013}
+            periodSeconds: 5
+          resources:
+            # Mas memoria que los otros agentes: numpy y scikit-learn pesan
+            # en RAM aunque el modelo sea pequeño. 512Mi de peticion evita que
+            # el scheduler lo ponga donde no cabe y despues lo mate el OOM,
+            # que es un fallo que parece un bug del codigo.
+            requests: {cpu: 50m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: temporal, mountPath: /tmp}
+      volumes:
+        - name: temporal
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agente-scoring
+  namespace: agentes
+spec:
+  selector: {app: agente-scoring}
+  ports:
+    - {port: 7013, targetPort: 7013}

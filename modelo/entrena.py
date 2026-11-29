@@ -173,7 +173,7 @@ def _traza(metricas: dict, coef: dict, n: int) -> None:
     try:
         sys.path.insert(0, str(AQUI.parent))
         from observabilidad import trazas  # noqa
-        tr = trazas.tracer("entrenamiento-riesgo")
+        tr = trazas.iniciar("entrenamiento-riesgo")
         with tr.start_as_current_span("train_model modelo_riesgo") as s:
             s.set_attribute("ml.model.name", "riesgo")
             s.set_attribute("ml.model.version", VERSION)

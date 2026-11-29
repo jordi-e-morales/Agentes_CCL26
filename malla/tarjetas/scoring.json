@@ -1,0 +1,35 @@
+{
+  "name": "agente-scoring",
+  "description": "Puntua el riesgo de una alerta con un modelo estadistico. No usa modelo de lenguaje: es scikit-learn.",
+  "version": "1.0.0",
+  "supportedInterfaces": [
+    {
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "0.3.0",
+      "url": "http://agente-scoring.agentes.svc.cluster.local:7013/a2a"
+    }
+  ],
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "text/plain"
+  ],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false
+  },
+  "skills": [
+    {
+      "id": "puntuar-riesgo",
+      "name": "Puntuar riesgo",
+      "description": "Devuelve un riesgo entre 0 y 1 con la contribucion de cada variable, y la precision medida del modelo.",
+      "tags": [
+        "riesgo",
+        "modelo",
+        "scoring",
+        "explicabilidad"
+      ]
+    }
+  ]
+}
