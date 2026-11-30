@@ -517,70 +517,60 @@ bash seguridad/probar-l7.sh
 
 ---
 
-## Una segunda instancia, para probar sin romper la que funciona
+## Un segundo lab: respaldo y banco de mejoras
 
-Para probar una rama (una tool nueva, un agente nuevo, una política nueva) sin
-tocar el lab que ya da el demo. **No es la migración**: es un banco de pruebas.
+**Idéntico al primero, con su propia GPU.** Sirve para dos cosas a la vez, y
+por eso vale la instancia entera:
 
-### Por qué en otra máquina y no en otro cluster aquí
+- **Respaldo.** Si una mejora rompe algo, el lab 1 sigue dando el demo.
+- **Banco de pruebas.** Las ramas se prueban aquí, no sobre lo que funciona.
 
-Dos clusters de kind en el mismo host parece más barato y no lo es:
-
-- **Tetragon es por kernel, no por cluster.** Dos DaemonSets trazando el mismo
-  kernel, cada uno resolviendo etiquetas de pod contra *su* API server. El
-  SIGKILL es lo único que ya está verificado de punta a punta; no se pone sobre
-  terreno dudoso para ahorrar una VM.
-- **Todos los `port-forward` chocan**: 7010, 7011, 7012, 9000, 4318, 12001,
-  12002.
-- Cilium + Tetragon + Timescape (con su ClickHouse) × 2, en el host que además
-  sostiene vLLM.
-
-### La segunda instancia NO necesita GPU
-
-Puede apuntar al vLLM de la primera. Un 32B AWQ son 18 GiB de pesos y minutos
-de carga: pedir una segunda GPU para probar un cambio de código es caro y lento.
-
-El precio es honesto y hay que saberlo: **esa instancia no es independiente.**
-Si la primera se apaga, aquí no hay modelo. Y las dos comparten la concurrencia
-del motor (3.46x a 32k, `CLAUDE.md` §8), así que dos deliberaciones a la vez se
-encolan. Para probar de una en una, da igual.
-
-### El orden
-
-Igual que el de arriba, con **dos diferencias**:
-
-1. Se **salta el paso 1** (`vllm-up.sh`). No hay modelo que levantar aquí.
-2. En el paso del modelo se le dice dónde está:
-
-   ```bash
-   IP_VLLM=<ip-de-la-instancia-1> ./lab/publica-vllm.sh
-   ```
-
-   Esa variable la toman solos el `Endpoints` del Service `vllm`, **la política
-   de egreso de Cilium** y la pista de diagnóstico. La política es la trampa: sin
-   ella el egreso al modelo se queda en timeout y el síntoma no dice por qué.
-
-Lo que hace falta del otro lado: que el **8000 de la instancia 1 sea
-alcanzable**. El `docker run -p 8000:8000` ya publica en 0.0.0.0, así que es
-cuestión del grupo de seguridad. Para comprobarlo, desde la instancia 2:
+### La regla: se arranca desde el punto verificado, NO desde la rama
 
 ```bash
-curl -s http://<ip-de-la-instancia-1>:8000/v1/models | head -c 200
+git clone <el repo> && cd Agentes_CCL26
+git checkout demo-ok-2026-11-28     # el estado verificado, no la rama
 ```
 
-Si eso no responde, nada de lo de abajo va a funcionar y el error va a aparecer
-mucho más tarde, disfrazado de otra cosa.
+Luego **todo el orden de arriba**, sin saltarse nada, hasta que
+`bash lab/estado.sh` pase completo. Sólo entonces:
 
-### Lo que sí necesita igual
+```bash
+git checkout agente-scoring
+```
 
+Por qué ese orden y no levantar la rama directo: si algo falla al final, con
+este camino sabes que la instalación estaba buena y el problema es el cambio.
+Levantando la rama de una vez, un fallo no te dice cuál de las dos cosas fue —
+y depurar las dos a la vez en una máquina nueva es donde se va la tarde.
+
+Mismo motivo por el que **el lab 1 no se apaga** hasta que el 2 pase
+`estado.sh` completo (`CLAUDE.md` §8): cualquier diferencia se compara contra
+un sistema que sí anda.
+
+### Lo que necesita igual que el primero
+
+- **La versión del driver NVIDIA.** Pregúntala al pedir la instancia. Es el
+  dato que más condiciona (`CLAUDE.md` §8).
 - **El token de Artifactory** para Isovalent (paso 2, camino B), o el respaldo
   de imágenes de `~/isovalent-imagenes/*.tar` con `--solo-precargar`.
-- **Su propio Postgres, MCP, agentes y Collector.** Son pods: nacen con el
-  cluster.
-- Si quieres trazas, su propio token de ingesta de Splunk (paso 9). Los spans
-  van a caer en la misma organización, así que conviene distinguirlos por
-  `deployment.environment` antes de confundir las dos instancias en un mismo
-  tablero.
+- **Su propio token de ingesta de Splunk** (paso 9), si quieres trazas. Los
+  spans caen en la misma organización, así que conviene distinguir los dos labs
+  por `deployment.environment` antes de confundirlos en un mismo tablero.
+
+### Dos cosas que ya se descartaron, para no volver a pensarlas
+
+**Dos clusters de kind en un mismo host: no.** Tetragon es por kernel, no por
+cluster — dos DaemonSets trazando el mismo kernel, cada uno resolviendo
+etiquetas de pod contra *su* API server. El SIGKILL es lo único verificado de
+punta a punta y no se pone sobre terreno dudoso. Además chocan todos los
+`port-forward`: 7010, 7011, 7012, 9000, 4318, 12001, 12002.
+
+**Un lab sin GPU apuntando al vLLM del otro: existe, pero no es esto.**
+`IP_VLLM=<ip> ./lab/publica-vllm.sh` lo permite, y la política de egreso de
+Cilium toma esa IP sola. Es una salida de emergencia para probar código sin
+GPU, no un lab de verdad: no es independiente y comparte la concurrencia del
+motor.
 
 ## Para la migración a la instancia final
 
