@@ -225,6 +225,10 @@ export default function App() {
             Es la lamina 14 del deck, pero encendiendose de verdad. */}
         {(segmento === 2 || segmento === 3) && <Secuencia eventos={eventos} />}
 
+        {/* LAS DOS TRADUCCIONES, en el segmento 4. Arriba de las llamadas:
+            primero como viaja una, luego las cinco que viajaron. */}
+        {segmento === 4 && <Traduccion eventos={eventos} />}
+
         {/* Segmento 1: no necesita corrida.
             LA GPU SE QUEDA EN EL LATERAL, y no es por espacio. El segmento
             defiende que los dos agentes son el mismo modelo en el mismo
@@ -1393,6 +1397,176 @@ function Secuencia({ eventos }: { eventos: Evento[] }) {
             recibir. No viaja por la red, por eso no es una flecha.
           </span>
         )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * LAS DOS TRADUCCIONES: DEL MODELO A LA BASE DE DATOS.
+ *
+ * Es el §8 del CLAUDE.md -"y de ahi sale una lamina que nadie espera"- puesto
+ * en pantalla con la llamada de verdad.
+ *
+ * El modelo NO habla MCP. Ni siquiera habla el formato de OpenAI. Escribe
+ * texto con un formato que aprendio entrenando, y entre eso y una consulta a
+ * Postgres hay DOS capas de traduccion: una es una opcion de arranque del
+ * motor, la otra la escribimos nosotros. Casi nadie en la sala sabe que la
+ * primera existe.
+ *
+ * LO QUE AQUI *NO* SE ENSENA, Y POR QUE.
+ * El texto `<tool_call>…</tool_call>` que escribe Qwen no llega nunca a
+ * nuestro codigo: lo consume el parser de vLLM y lo que recibimos ya es el
+ * formato OpenAI. Enserarlo aqui seria RECONSTRUIRLO, o sea fabricar en
+ * pantalla algo que no vimos — justo lo que prohibe el §6 ("no afirmar que
+ * algo esta verificado si no lo esta") y el §8 ("sin codigo de simulacion").
+ *
+ * Asi que el paso 1 se nombra y se PRUEBA de otra manera: enseñando la opcion
+ * de arranque que lo traduce, leida de `docker inspect` por /api/modelo. Esa
+ * opcion existiendo es la evidencia de que esa traduccion ocurre.
+ * ------------------------------------------------------------------------- */
+function Traduccion({ eventos }: { eventos: Evento[] }) {
+  const [opciones, setOpciones] = useState<any[] | null>(null);
+  const [sinMotor, setSinMotor] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/modelo")
+      .then((r) => r.json())
+      .then((d) => d?.hay ? setOpciones(d.opciones ?? [])
+                          : setSinMotor(d?.motivo ?? "el motor no responde"))
+      .catch((e) => setSinMotor(String(e.message || e)));
+  }, []);
+
+  // La ULTIMA llamada de la corrida. La ultima y no la primera: en vivo, lo
+  // que acaba de pasar es lo que la sala tiene en la cabeza.
+  const llamadas = eventos.filter(
+    (e): e is Extract<Evento, { tipo: "herramienta" }> => e.tipo === "herramienta");
+  const ult = llamadas.length > 0 ? llamadas[llamadas.length - 1] : null;
+
+  const parser = (opciones ?? []).find((o) => o.flag === "--tool-call-parser");
+
+  // Los argumentos van como STRING en el formato de OpenAI y como objeto en
+  // MCP. Esa diferencia no es un detalle de formato: es media traduccion.
+  const argsTexto = ult ? JSON.stringify(ult.args ?? {}) : '{ … }';
+
+  const caja = (hecho: boolean) => ({
+    border: `1px solid ${hecho ? "var(--borde-vivo)" : "var(--borde)"}`,
+    borderRadius: 8, padding: "10px 14px", background: "var(--fondo)",
+  });
+
+  const flecha = (quien: string) => (
+    <div style={{ textAlign: "center", padding: "6px 0" }}>
+      <div style={{ color: "var(--borde-vivo)", lineHeight: 1 }}>↓</div>
+      <div className="suave" style={{ fontSize: 12 }}>{quien}</div>
+    </div>
+  );
+
+  return (
+    <div className="panel" style={{ marginTop: 12 }}>
+      <div style={{ fontWeight: 600 }}>
+        En la cadena hay dos traducciones, no una
+        <Info>
+          El modelo no habla MCP, y tampoco el formato de OpenAI. Escribe texto
+          con un formato que aprendió entrenando. Entre eso y una consulta a
+          Postgres hay dos capas: una es una opción de arranque del motor, la
+          otra está en malla/agente.py.
+        </Info>
+      </div>
+      <p className="suave" style={{ margin: "4px 0 14px", fontSize: "var(--texto-chico)" }}>
+        {ult
+          ? <>La última llamada de esta corrida, en sus tres formas.</>
+          : <>Lanza un caso: aquí se verá la última llamada en sus tres formas.</>}
+      </p>
+
+      {/* 1 · LO QUE ESCRIBE EL MODELO. */}
+      <div style={caja(false)}>
+        <div style={{ fontWeight: 600, fontSize: "var(--texto-chico)" }}>
+          1 · Lo que escribe el modelo
+        </div>
+        <p className="suave" style={{ margin: "6px 0 0", fontSize: "var(--texto-chico)" }}>
+          Qwen2.5 no emite <code>tool_calls</code>: escribe la llamada como
+          texto, entre etiquetas <code>&lt;tool_call&gt;</code>. Ese texto{" "}
+          <strong>no llega a nuestro código</strong> — lo consume el motor, así
+          que no se muestra aquí: enseñarlo sería reconstruirlo.
+        </p>
+
+        {/* LA PRUEBA DE QUE ESA TRADUCCION EXISTE: la opcion de arranque,
+            leida de docker inspect. No es una afirmacion de la interfaz. */}
+        <div style={{ marginTop: 8, fontSize: "var(--texto-chico)" }}>
+          {parser ? (
+            <>
+              <span className="tenue">lo traduce esta opción del motor, leída de </span>
+              <code>docker inspect</code>:{" "}
+              <code style={{ color: "var(--cisco-cian)" }}>
+                {parser.flag} {parser.valor}
+              </code>
+            </>
+          ) : opciones ? (
+            <span style={{ color: "var(--aviso)" }}>
+              el motor arrancó <strong>sin</strong> <code>--tool-call-parser</code>:
+              sin él la llamada llegaría como texto suelto dentro de{" "}
+              <code>content</code>.
+            </span>
+          ) : (
+            <span className="tenue">
+              {sinMotor ?? "consultando el motor…"}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {flecha("lo traduce el MOTOR")}
+
+      {/* 2 · FORMATO OPENAI: lo que de verdad recibio nuestro codigo. */}
+      <div style={caja(!!ult)}>
+        <div style={{ fontWeight: 600, fontSize: "var(--texto-chico)" }}>
+          2 · Formato de OpenAI — lo que recibe nuestro código
+        </div>
+        <pre className="sobre" style={{ marginTop: 6, whiteSpace: "pre-wrap",
+                                        wordBreak: "break-word" }}>
+{`{ "type": "function",
+  "function": {
+    "name": "${ult?.nombre ?? "…"}",
+    "arguments": ${JSON.stringify(argsTexto)}
+  } }`}
+        </pre>
+        {/* LA NOTA VA FUERA DEL BLOQUE, no dentro como comentario.
+            Dentro se salia por la derecha y quedaba cortada — y ademas JSON
+            no tiene comentarios, asi que escribirlos dentro ensena un formato
+            que no existe. */}
+        <p className="suave" style={{ margin: "6px 0 0", fontSize: 12 }}>
+          Fíjate en <code>arguments</code>: aquí es un <strong>string</strong>,
+          con el JSON escapado dentro.
+        </p>
+      </div>
+
+      {flecha("lo traduce NUESTRO código · malla/agente.py")}
+
+      {/* 3 · MCP: lo que de verdad salio por la red. */}
+      <div style={caja(!!ult)}>
+        <div style={{ fontWeight: 600, fontSize: "var(--texto-chico)" }}>
+          3 · MCP — lo que sale por la red
+        </div>
+        <pre className="sobre" style={{ marginTop: 6, whiteSpace: "pre-wrap",
+                                        wordBreak: "break-word" }}>
+{`POST ${ult?.endpoint ?? "/mcp"}
+{ "jsonrpc": "2.0",
+  "method": "tools/call",
+  "params": {
+    "name": "${ult?.nombre ?? "…"}",
+    "arguments": ${JSON.stringify(ult?.args ?? {})}
+  } }`}
+        </pre>
+        <p className="suave" style={{ margin: "6px 0 0", fontSize: 12 }}>
+          Y aquí <code>arguments</code> ya es un <strong>objeto</strong>. Esa
+          diferencia no es cosmética: es media traducción.
+        </p>
+        {/* EL REMATE, que conecta con el segmento 6. */}
+        <p className="suave" style={{ margin: "8px 0 0", fontSize: "var(--texto-chico)" }}>
+          Las seis herramientas salen por <strong>esta misma ruta</strong>.
+          Cilium ve el <code>POST /mcp</code> y no puede ver cuál de las seis
+          iba dentro — incluida la que cierra el caso.
+        </p>
       </div>
     </div>
   );
