@@ -219,6 +219,12 @@ export default function App() {
           );
         })()}
 
+        {/* EL DIAGRAMA DE SECUENCIA, en los segmentos 2 y 3.
+            Va ARRIBA de las filas y se queda: las filas cuentan el detalle y
+            se van con el scroll, el diagrama sostiene la forma del conjunto.
+            Es la lamina 14 del deck, pero encendiendose de verdad. */}
+        {(segmento === 2 || segmento === 3) && <Secuencia eventos={eventos} />}
+
         {/* Segmento 1: no necesita corrida.
             LA GPU SE QUEDA EN EL LATERAL, y no es por espacio. El segmento
             defiende que los dos agentes son el mismo modelo en el mismo
@@ -1184,6 +1190,210 @@ function Kernel({ activo, corridaId }: { activo: boolean; corridaId: number }) {
           <div className="tenue">{m.politica}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * EL DIAGRAMA DE SECUENCIA DE A2A, ENCENDIENDOSE SEGUN OCURRE.
+ *
+ * Los segmentos 2 y 3 eran una lista de filas que aparecian y se iban con el
+ * scroll. Para ver la FORMA de la conversacion -quien descubre a quien, quien
+ * despacha, y que el ultimo salto no pasa por el orquestador- habia que
+ * reconstruirla de memoria mientras pasaba.
+ *
+ * La lamina 14 del deck lo dibuja: tres lineas de vida y cuatro flechas. Esto
+ * es ese mismo dibujo, pero cada flecha se enciende cuando su evento llega de
+ * verdad. No hay animacion inventada: si un paso no ocurre, su flecha se
+ * queda apagada, y eso tambien es informacion.
+ *
+ * POR QUE SEIS COLUMNAS PARA TRES AGENTES.
+ * Las flechas van de CENTRO a CENTRO. Con tres columnas, los centros caen a
+ * mitad de celda y no hay linea de grid donde anclarlas. Con seis, cada
+ * agente ocupa dos y su centro ES una linea del grid (2, 4 y 6), asi que una
+ * flecha es `gridColumn: "2 / 4"` y queda exacta sin calcular pixeles.
+ * ------------------------------------------------------------------------- */
+
+// Los tres, en el orden de la lamina. El indice es la posicion en el grid.
+const CARRILES = ["orquestador", "investigador", "defensor"];
+
+// Los centros de cada carril, en porcentaje: 1/6, 3/6, 5/6.
+const CENTROS = ["16.667%", "50%", "83.333%"];
+
+type PasoA2A = {
+  id: string;
+  de: number;
+  a: number;
+  etiqueta: string;
+  // El salto lateral es el unico que no sale del orquestador, y es el punto
+  // entero del segmento 3. Se marca solo.
+  lateral?: boolean;
+};
+
+const PASOS_A2A: PasoA2A[] = [
+  { id: "card-inv", de: 0, a: 1, etiqueta: "GET /.well-known/agent-card.json" },
+  { id: "card-def", de: 0, a: 2, etiqueta: "GET /.well-known/agent-card.json" },
+  { id: "send",     de: 0, a: 1, etiqueta: "POST /a2a · message/send" },
+  { id: "salto",    de: 1, a: 2, etiqueta: "POST /a2a", lateral: true },
+];
+
+/* Que pasos han ocurrido YA, leido de los eventos de esta corrida.
+ *
+ * Se deduce de los eventos reales y no de un contador: si una corrida se cae
+ * a la mitad, el diagrama ensena hasta donde llego. Un diagrama que se
+ * completa solo seria una animacion, y la regla 2 dice que la interfaz hace
+ * visible el mecanismo, no que lo decora.
+ */
+function pasosOcurridos(eventos: Evento[]) {
+  const hechos = new Set<string>();
+  let eleccion: Extract<Evento, { tipo: "eleccion" }> | null = null;
+
+  for (const ev of eventos) {
+    if (ev.tipo === "agente" && ev.vivo) {
+      const c = (ev.clave || "").toLowerCase();
+      if (c.includes("investigador")) hechos.add("card-inv");
+      if (c.includes("defensor")) hechos.add("card-def");
+    }
+    if (ev.tipo === "eleccion") { hechos.add("elegir"); eleccion = ev; }
+    if (ev.tipo === "sobre") hechos.add("send");
+    if (ev.tipo === "salto") hechos.add("salto");
+  }
+  return { hechos, eleccion };
+}
+
+function Secuencia({ eventos }: { eventos: Evento[] }) {
+  const { hechos, eleccion } = pasosOcurridos(eventos);
+
+  return (
+    <div className="panel" style={{ marginTop: 12 }}>
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>
+        Cómo se encuentran y cómo se hablan
+        <Info>
+          Cada flecha se enciende cuando su petición ocurre de verdad. Las dos
+          primeras son descubrimiento: un GET a una ruta conocida, sin registro
+          ni infraestructura. La última la abre el investigador por su cuenta.
+        </Info>
+      </div>
+      <p className="suave" style={{
+        margin: "0 0 14px", fontSize: "var(--texto-chico)",
+      }}>
+        {hechos.size === 0
+          ? "Todavía no ha pasado nada: lanza un caso y las flechas se van encendiendo."
+          : `${hechos.size} de 5 pasos.`}
+      </p>
+
+      <div style={{ position: "relative" }}>
+        {/* LAS LINEAS DE VIDA, y por que no van en --borde.
+            Primero las puse en var(--borde) (#1E4471) sobre var(--panel)
+            (#0D274D). En la pantalla del portatil ya costaban, y proyectadas
+            a cuatro metros son invisibles: el diagrama se quedaba en cuatro
+            flechas flotando, sin la rejilla que lo hace legible como
+            secuencia. --texto-tenue tiene contraste suficiente y sigue sin
+            competir con las flechas, que son lo que importa. */}
+        {CENTROS.map((izq, i) => (
+          <div key={i} aria-hidden style={{
+            position: "absolute", top: 24, bottom: 4, left: izq,
+            borderLeft: "1px dashed var(--texto-tenue)", opacity: 0.6,
+          }} />
+        ))}
+
+        {/* LOS TRES NOMBRES, uno por carril. */}
+        <div style={{
+          display: "grid", gridTemplateColumns: "repeat(3, 1fr)",
+          textAlign: "center", marginBottom: 6,
+        }}>
+          {CARRILES.map((n) => (
+            <div key={n} style={{
+              fontWeight: 700, fontSize: "var(--texto-chico)",
+            }}>
+              {n}
+            </div>
+          ))}
+        </div>
+
+        {/* LAS FLECHAS. Todas van de izquierda a derecha, asi que la punta
+            siempre va al extremo derecho y no hay que ramificar. */}
+        {PASOS_A2A.map((p) => {
+          const hecho = hechos.has(p.id);
+          const color = hecho ? "var(--cisco-cian)" : "var(--borde)";
+          const grosor = hecho && p.lateral ? 3 : hecho ? 2 : 1;
+
+          return (
+            <div key={p.id} style={{
+              display: "grid", gridTemplateColumns: "repeat(6, 1fr)",
+              alignItems: "center", height: 46,
+            }}>
+              <div style={{
+                // de centro a centro: el carril i tiene su centro en la
+                // linea de grid 2i+2.
+                gridColumn: `${p.de * 2 + 2} / ${p.a * 2 + 2}`,
+                position: "relative", height: 0,
+                borderTop: `${grosor}px ${hecho ? "solid" : "dashed"} ${color}`,
+              }}>
+                {/* La etiqueta, encima de la linea. */}
+                <span style={{
+                  position: "absolute", left: "50%", bottom: 4,
+                  transform: "translateX(-50%)", whiteSpace: "nowrap",
+                  fontFamily: "var(--fuente-mono)", fontSize: 12,
+                  color: hecho ? "var(--texto)" : "var(--texto-tenue)",
+                  background: "var(--panel)", padding: "0 6px",
+                }}>
+                  {p.etiqueta}
+                </span>
+
+                {/* La punta. */}
+                <span aria-hidden style={{
+                  position: "absolute", right: -2, top: -9,
+                  color, fontSize: 16, lineHeight: 1,
+                }}>
+                  ▶
+                </span>
+
+                {/* EL SALTO LATERAL SE MARCA SOLO (regla 3).
+                    Es la unica flecha que no sale del orquestador, y sin
+                    decirlo habria que notarlo comparando los origenes. */}
+                {p.lateral && (
+                  <span style={{
+                    position: "absolute", left: "50%", top: 6,
+                    transform: "translateX(-50%)", whiteSpace: "nowrap",
+                    fontSize: 12,
+                    color: hecho ? "var(--cisco-cian)" : "var(--texto-tenue)",
+                    background: "var(--panel)", padding: "0 6px",
+                  }}>
+                    salto lateral · sin pasar por el orquestador
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* LA ELECCION no es una flecha: no viaja por la red. Es una decision
+          que toma el orquestador leyendo las tarjetas que acaba de recibir, y
+          por eso va aparte en vez de forzada dentro del diagrama. */}
+      <div style={{
+        marginTop: 10, padding: "8px 12px", borderRadius: 8,
+        border: `1px ${eleccion ? "solid var(--cisco-cian)" : "dashed var(--borde)"}`,
+        background: "var(--fondo)",
+        fontSize: "var(--texto-chico)",
+      }}>
+        {eleccion ? (
+          <>
+            <strong>Elegido: {eleccion.agente}</strong>{" "}
+            <span className="suave">
+              — declara «{eleccion.skill}»
+              {eleccion.tags?.length > 0 && <> y sus tags son {eleccion.tags.join(", ")}</>}.
+              La decisión sale de la tarjeta, no de una tabla en el router.
+            </span>
+          </>
+        ) : (
+          <span className="tenue">
+            Elegir — el orquestador lee los tags de las tarjetas que acaba de
+            recibir. No viaja por la red, por eso no es una flecha.
+          </span>
+        )}
+      </div>
     </div>
   );
 }
