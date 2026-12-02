@@ -347,3 +347,83 @@ pre.gpu-tabla {
   white-space: pre;
   max-height: none;
 }
+
+/* ---------------------------------------------------------------------------
+ * LAS LAMINAS DEL DECK, DENTRO DE LA APLICACION.
+ *
+ * El §1 dice que la sesion es un tutorial guiado: cada concepto se explica en
+ * una lamina y acto seguido se muestra funcionando. Tenerlas en otra ventana
+ * obliga a alternar entre dos aplicaciones delante de la sala, y en ese salto
+ * se pierde justo la union que hace que el formato funcione.
+ *
+ * NO VAN AL LADO DEL PANEL, VAN ENCIMA.
+ * Partir la pantalla obliga al espectador a mirar dos cosas y decidir cual
+ * mira primero, que es exactamente lo que prohibe la regla de interfaz 1. A
+ * cuatro metros eso es fatal. Asi que la lamina tapa: se abre, se explica, se
+ * cierra, y debajo ya esta lo vivo corriendo.
+ * ------------------------------------------------------------------------- */
+
+/* El boton que la abre. Vive en la cabecera del panel que explica.
+ * Discreto a proposito: lo busca quien presenta, no la sala. */
+.lamina-boton {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-left: 10px; padding: 1px 10px;
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  background: var(--panel-alto);
+  color: var(--cisco-cian-suave);
+  font-family: var(--fuente);
+  font-size: 13px; font-weight: 500;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.lamina-boton:hover {
+  border-color: var(--cisco-cian);
+  color: var(--cisco-cian);
+}
+
+/* El fondo. Casi opaco: la lamina tiene que ser lo unico que se ve. */
+.lamina-fondo {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(4, 12, 24, .96);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 18px; padding: 28px;
+}
+
+/* La imagen. El borde cian la separa del fondo sin competir con ella. */
+.lamina-fondo img {
+  max-width: 94vw;
+  max-height: 76vh;
+  border-radius: var(--radio);
+  border: 1px solid var(--borde);
+  box-shadow: 0 8px 48px rgba(0, 0, 0, .6);
+}
+
+/* LA FRASE. Es la regla de interfaz 1 hecha elemento: si la lamina no se
+ * puede explicar en una frase, no deberia estar. Aqui esta escrita, asi que
+ * quien presenta no depende de acordarse. */
+.lamina-pie {
+  max-width: 1000px; text-align: center;
+}
+.lamina-pie .titulo {
+  font-size: var(--texto-grande); font-weight: 600; margin: 0;
+}
+.lamina-pie .frase {
+  margin: 6px 0 0; color: var(--texto-suave); font-size: var(--texto-base);
+}
+
+/* La barra de abajo: cerrar, y moverse si el concepto tiene mas de una. */
+.lamina-barra {
+  display: flex; align-items: center; gap: 14px;
+  color: var(--texto-tenue); font-size: var(--texto-chico);
+}
+.lamina-barra button {
+  padding: 6px 16px;
+  border: 1px solid var(--borde); border-radius: var(--radio);
+  background: var(--panel); color: var(--texto);
+  font-family: var(--fuente); font-size: var(--texto-chico);
+  cursor: pointer;
+}
+.lamina-barra button:hover:not(:disabled) { border-color: var(--cisco-cian); }
+.lamina-barra button:disabled { opacity: .35; cursor: default; }

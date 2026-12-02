@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import "./estilo/cisco.css";
 
 /* La deliberacion, dibujada segun ocurre.
@@ -211,6 +212,9 @@ export default function App() {
             <h2 style={{ margin: "18px 0 14px", fontSize: 22 }}>
               <span className="tenue" style={{ marginRight: 10 }}>{sg.n}</span>
               {sg.titulo}
+              {/* La lamina del deck que explica este segmento. Siempre aqui,
+                  para que quien presenta no la busque. */}
+              <Lamina c={LAMINAS_SEGMENTO[sg.n] ?? []} />
             </h2>
           );
         })()}
@@ -307,6 +311,169 @@ export default function App() {
  * Debajo, la tarjeta CRUDA. Es lo que de verdad viaja; el resumen de arriba es
  * una comodidad, no la fuente.
  */
+/* ---------------------------------------------------------------------------
+ * LAS LAMINAS DEL DECK, ATADAS AL PANEL QUE EXPLICAN.
+ *
+ * El §1 define la sesion como un tutorial guiado: cada concepto se explica en
+ * una lamina y acto seguido se muestra funcionando. Tener el deck en otra
+ * ventana obliga a alternar entre dos aplicaciones delante de la sala, y en
+ * ese salto se pierde justo la union que hace que el formato funcione.
+ *
+ * EL NUMERO ES EL DEL DECK, NO UN INDICE NUESTRO.
+ * `n: 7` es la lamina 7 de BRKDCT-1198. Asi, cuando el deck cambie, comparar
+ * esta tabla con el deck es mirar dos veces el mismo numero. Si fuera un
+ * indice propio habria que mantener una equivalencia, y una equivalencia que
+ * nadie revisa acaba enseñando la lamina equivocada en vivo.
+ *
+ * `frase` NO es decoracion: es la regla de interfaz 1 hecha dato. Si una
+ * lamina no se puede explicar en una frase, no deberia estar aqui — y al
+ * estar escrita, quien presenta no depende de acordarse.
+ * ------------------------------------------------------------------------- */
+type Diapo = { n: number; titulo: string; frase: string };
+
+const LAMINAS: Record<string, Diapo[]> = {
+  escenario: [
+    { n: 4, titulo: "Extrapolando la aplicación",
+      frase: "El mismo equipo de agentes sirve a seis dominios distintos. El de hoy es triage de alertas, y es decorado." },
+    { n: 6, titulo: "¿Dónde y cómo viven los agentes?",
+      frase: "Dónde vive cada pieza del demo, capa por capa: del switch a la GPU al pod." },
+  ],
+  agente: [
+    { n: 7, titulo: "Un agente no es un modelo",
+      frase: "Tres prompts distintos entran al mismo modelo. Eso es todo lo que separa a los tres agentes." },
+  ],
+  modelo: [
+    { n: 8, titulo: "El modelo de lenguaje",
+      frase: "Unos archivos de pesos, un motor que los sirve, y tokens entrando y saliendo." },
+    { n: 10, titulo: "Optimizaciones de los modelos",
+      frase: "Cuatro trucos con una sola idea detrás: no gastar potencia de más." },
+  ],
+  gpu: [
+    { n: 9, titulo: "Dimensionando GPU",
+      frase: "El modelo, el contexto y los usuarios son tres cargas distintas. Si crecen, se añaden vagones." },
+  ],
+  a2a: [
+    { n: 14, titulo: "Los agentes se descubren, se hablan",
+      frase: "Leer la tarjeta, elegir por los tags, despachar — y el salto lateral, que no pasa por el orquestador." },
+  ],
+  mcp: [
+    { n: 12, titulo: "Herramientas de los agentes",
+      frase: "En vez de una integración por cada aplicación, un solo protocolo." },
+    { n: 13, titulo: "MCP en nuestro escenario",
+      frase: "El modelo no habla MCP. Alguien tiene que traducir, y ese alguien es código que escribimos." },
+  ],
+  trazas: [
+    { n: 19, titulo: "Saber qué hizo cada agente, dónde y por qué",
+      frase: "Una traza por tarea, un árbol de spans. Con el prefijo gen_ai, Splunk la reconoce como traza de agentes sin configurar nada." },
+  ],
+  red: [
+    { n: 16, titulo: "Quién habla con quién, no qué IP habla con qué IP",
+      frase: "El pod se reinicia y le toca otra IP, así que la regla del firewall ya no protege a nadie. La etiqueta no cambia." },
+    { n: 17, titulo: "Zero-Trust en Kubernetes",
+      frase: "Por omisión todos los pods hablan con todos. En cuanto existe la política, lo que no está permitido está denegado." },
+  ],
+  escalar: [
+    { n: 18, titulo: "¿Cómo escalo de forma segura?",
+      frase: "Un agente más es una arista más — y la misma política, escrita sobre etiquetas, ya la cubre." },
+  ],
+};
+
+/* QUE LAMINAS EXPLICAN CADA SEGMENTO.
+ *
+ * Va por segmento y no por panel a proposito. Un boton en cada panel se
+ * convierte en botones repetidos -hay una Tarjeta y una Herramienta por cada
+ * evento de la corrida- y en algo que quien presenta tiene que BUSCAR. Uno
+ * por segmento, siempre en el mismo sitio de la cabecera, se encuentra sin
+ * mirar.
+ *
+ * El segmento 6 no tiene lamina para el kernel: el deck no la trae. Es el
+ * unico panel de la sesion sin apoyo visual, y justo el del SIGKILL.
+ */
+const LAMINAS_SEGMENTO: Record<number, string[]> = {
+  1: ["agente", "modelo", "gpu"],
+  2: ["a2a"],
+  3: ["a2a"],
+  4: ["mcp"],
+  5: ["trazas"],
+  6: ["red", "escalar"],
+};
+
+/* El boton que abre la lamina, y la lamina encima de todo.
+ *
+ * VA ENCIMA, NO AL LADO. Partir la pantalla obliga al espectador a mirar dos
+ * cosas y decidir cual primero, que es lo que prohibe la regla de interfaz 1.
+ * Se abre, se explica, se cierra, y debajo ya esta lo vivo corriendo.
+ *
+ * Y VA EN UN PORTAL, a document.body. Los paneles laterales son `sticky` y
+ * `.panel:hover` lleva z-index, y las dos cosas crean contexto de apilamiento:
+ * sin el portal, una lamina abierta desde la columna del medio puede quedar
+ * pintada POR DEBAJO del panel de la GPU. El sintoma seria "la lamina sale
+ * cortada" y no mencionaria z-index por ningun lado.
+ */
+function Lamina({ c }: { c: string | string[] }) {
+  // Uno o varios conceptos: el segmento 6 explica red Y escalado, y son dos
+  // laminas distintas detras del mismo boton.
+  const claves = Array.isArray(c) ? c : [c];
+  const diapos = claves.flatMap((k) => LAMINAS[k] ?? []);
+  const [abierta, setAbierta] = useState(false);
+  const [i, setI] = useState(0);
+
+  // El teclado, porque en vivo el raton es un estorbo: Esc cierra y las
+  // flechas pasan de lamina cuando el concepto tiene mas de una.
+  useEffect(() => {
+    if (!abierta) return;
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAbierta(false);
+      if (e.key === "ArrowRight") setI((x) => Math.min(x + 1, diapos.length - 1));
+      if (e.key === "ArrowLeft") setI((x) => Math.max(x - 1, 0));
+    };
+    window.addEventListener("keydown", tecla);
+    return () => window.removeEventListener("keydown", tecla);
+  }, [abierta, diapos.length]);
+
+  // Despues de los hooks: llamarlos siempre, en el mismo orden, es regla de
+  // React. Un `return` antes rompe la aplicacion entera, no solo este panel.
+  if (diapos.length === 0) return null;
+  const d = diapos[Math.min(i, diapos.length - 1)];
+
+  return (
+    <>
+      <button
+        className="lamina-boton"
+        title="Ver la lámina del deck que explica esto"
+        onClick={() => { setI(0); setAbierta(true); }}
+      >
+        ▣ {diapos.length > 1 ? `láminas · ${diapos.length}` : "lámina"}
+      </button>
+
+      {abierta && createPortal(
+        <div className="lamina-fondo" onClick={() => setAbierta(false)}>
+          <img
+            src={`/laminas/${String(d.n).padStart(2, "0")}.png`}
+            alt={d.titulo}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div className="lamina-pie">
+            <p className="titulo">{d.titulo}</p>
+            <p className="frase">{d.frase}</p>
+          </div>
+          <div className="lamina-barra" onClick={(e) => e.stopPropagation()}>
+            {diapos.length > 1 && (
+              <>
+                <button disabled={i === 0} onClick={() => setI(i - 1)}>←</button>
+                <span>{i + 1} de {diapos.length}</span>
+                <button disabled={i === diapos.length - 1} onClick={() => setI(i + 1)}>→</button>
+              </>
+            )}
+            <button onClick={() => setAbierta(false)}>cerrar · Esc</button>
+            <span className="tenue">lámina {d.n} del deck</span>
+          </div>
+        </div>,
+        document.body)}
+    </>
+  );
+}
+
 /* La (i) de informacion.
  *
  * Aqui va lo SECUNDARIO. La explicacion de una frase de cada paso se queda
@@ -649,6 +816,10 @@ function GPU({ activo }: { activo: boolean }) {
     <div className="panel" style={{ marginTop: 18 }}>
       <div style={{ fontWeight: 600 }}>
         La GPU, en vivo
+        {/* La GPU es el unico panel con boton propio: vive en el lateral en
+            todos los segmentos, asi que su lamina tiene que alcanzarse sin
+            volver al segmento 1. */}
+        <Lamina c="gpu" />
         <Info>
           Mientras los dos agentes deliberan, aquí se ve <strong>un solo
           proceso</strong> de Python ocupando la tarjeta. No dos. Lo que los

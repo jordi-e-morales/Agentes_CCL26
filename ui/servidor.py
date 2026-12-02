@@ -829,6 +829,20 @@ rutas = [
 ]
 if (DIST / "assets").exists():
     rutas.append(Mount("/assets", StaticFiles(directory=DIST / "assets")))
+
+# LAS LAMINAS DEL DECK, Y POR QUE NECESITAN SU PROPIO MONTAJE.
+#
+# Vite copia todo lo que hay en ui/public/ a la raiz de dist/, asi que las
+# laminas acaban en dist/laminas/NN.png. Pero la ruta comodin de abajo
+# devuelve index.html para CUALQUIER cosa que no este montada: sin esta linea,
+# pedir /laminas/07.png devuelve la pagina entera con un 200, el navegador
+# intenta leerla como PNG y la imagen sale rota.
+#
+# El sintoma no menciona rutas por ningun lado, asi que vale la pena el
+# comentario: es media hora de buscar en el sitio equivocado.
+if (DIST / "laminas").exists():
+    rutas.append(Mount("/laminas", StaticFiles(directory=DIST / "laminas")))
+
 rutas.append(Route("/{resto:path}", indice))
 
 app = Starlette(routes=rutas)
