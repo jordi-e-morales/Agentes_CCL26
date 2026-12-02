@@ -772,6 +772,18 @@ async def hubble(_req):
             l7 = (f.get("l7") or {}).get("http") or {}
             origen = f.get("source") or {}
             destino = f.get("destination") or {}
+            # LA IDENTIDAD Y LA IP, ADEMAS DEL NOMBRE.
+            #
+            # Hubble ya las traia y las estabamos tirando. Son lo que sostiene
+            # el insight #3 y la lamina 16: la IP de un pod cambia cada vez
+            # que se reinicia, y la IDENTIDAD de Cilium -el numero que sale de
+            # sus etiquetas- no. Con las dos a la vista, "quien habla con
+            # quien, no que IP habla con que IP" deja de ser una afirmacion de
+            # la interfaz y pasa a ser algo que se lee en pantalla.
+            #
+            # `identity` es un entero; se deja tal cual viene. Si falta, va
+            # None y el panel lo dice en vez de inventarlo.
+            ips = f.get("IP") or f.get("ip") or {}
             flujos.append({
                 "hora": f.get("time"),
                 "de": origen.get("pod_name") or origen.get("identity"),
@@ -779,6 +791,15 @@ async def hubble(_req):
                 "veredicto": f.get("verdict"),
                 "metodo": l7.get("method"),
                 "ruta": solo_la_ruta(l7.get("url")),
+                "ip_de": ips.get("source"),
+                "ip_a": ips.get("destination"),
+                "id_de": origen.get("identity"),
+                "id_a": destino.get("identity"),
+                # Las etiquetas SON la identidad: el numero sale de ellas.
+                # Se filtran las de Kubernetes que no aportan nada al
+                # argumento (hay media docena de k8s:io.* en cada flujo).
+                "etiquetas_de": [e for e in (origen.get("labels") or [])
+                                 if not e.startswith("k8s:io.")],
             })
         # Solo los que llevan informacion de capa 7: son los que enseñan algo.
         con_l7 = [f for f in flujos if f["metodo"]]

@@ -263,6 +263,7 @@ export default function App() {
             <Redactor />
             <Kernel activo={corriendo} corridaId={corridaId} />
             <Red activo={corriendo} corridaId={corridaId} />
+            <Identidad activo={corriendo} corridaId={corridaId} />
           </>
         )}
 
@@ -1727,6 +1728,199 @@ function Fila({ ev }: { ev: Evento }) {
  * cupieran en la ventana, asi que no significaba nada y obligaba a buscarle un
  * sentido. Regla 1 de la interfaz.
  */
+/* ---------------------------------------------------------------------------
+ * IDENTIDAD CONTRA IP. El insight #3, leido de los flujos de verdad.
+ *
+ * La lamina 16 del deck lo dibuja: a la izquierda el firewall clasico, donde
+ * el pod se reinicia, le toca otra IP y la regla ya no protege a nadie; a la
+ * derecha Cilium, donde la identidad sale de las etiquetas y sobrevive al
+ * reinicio.
+ *
+ * Esto es ese argumento con los datos que Hubble acaba de ver: cada pod con
+ * su IP, su numero de identidad y las etiquetas de las que ese numero sale.
+ *
+ * DONDE ESTA PANTALLA SE APARTA DE LA LAMINA, Y POR QUE.
+ * La lamina dice "3 pods -> 1 identidad -> 1 regla". En ESTE cluster eso no
+ * es cierto: la identidad de Cilium es por conjunto UNICO de etiquetas, y los
+ * tres agentes llevan `app` distinto (investigador, defensor, orquestador),
+ * asi que son tres identidades. Pintar "1 identidad" seria una afirmacion
+ * bonita y falsa, y la §6 no lo permite.
+ *
+ * Lo que SI es cierto, y es el mismo argumento: los tres comparten
+ * `rol=agente`, y la politica se escribe sobre esa etiqueta. Una regla cubre
+ * a los tres sin nombrar ni una IP. Eso se ve en pantalla.
+ * ------------------------------------------------------------------------- */
+
+// La etiqueta sobre la que estan escritas las politicas de seguridad/.
+// Si algun dia cambia, cambia aqui y el panel sigue contando lo mismo.
+const ETIQUETA_POLITICA = "rol=agente";
+
+type Visto = { pod: string; ip?: string; identidad?: number; etiquetas: string[] };
+
+/* Los pods distintos que aparecen en los flujos, con lo que Hubble dijo de
+ * cada uno. Se mira el ORIGEN porque es el lado del que Hubble manda
+ * etiquetas; del destino solo tenemos nombre e identidad. */
+function podsVistos(flujos: any[]): Visto[] {
+  const porPod = new Map<string, Visto>();
+  for (const f of flujos) {
+    if (!f.de) continue;
+    const previo = porPod.get(f.de);
+    porPod.set(f.de, {
+      pod: f.de,
+      ip: f.ip_de ?? previo?.ip,
+      identidad: f.id_de ?? previo?.identidad,
+      // Se quedan las ultimas etiquetas no vacias que hayamos visto.
+      etiquetas: (f.etiquetas_de?.length ? f.etiquetas_de : previo?.etiquetas) ?? [],
+    });
+  }
+  return [...porPod.values()];
+}
+
+/* Una etiqueta, resaltada si es sobre la que esta escrita la politica.
+ * Regla 3: lo que importa se marca solo, no se deja buscar entre seis. */
+function Etiqueta({ texto }: { texto: string }) {
+  // Hubble las manda con prefijo de origen: "k8s:rol=agente".
+  const limpia = texto.replace(/^k8s:/, "");
+  const esLaDeLaPolitica = limpia === ETIQUETA_POLITICA;
+  return (
+    <span style={{
+      fontFamily: "var(--fuente-mono)", fontSize: 12,
+      padding: "2px 7px", borderRadius: 5,
+      background: esLaDeLaPolitica ? "var(--panel-alto)" : "transparent",
+      border: `1px solid ${esLaDeLaPolitica ? "var(--cisco-cian)" : "var(--borde)"}`,
+      color: esLaDeLaPolitica ? "var(--cisco-cian)" : "var(--texto-suave)",
+      fontWeight: esLaDeLaPolitica ? 700 : 400,
+    }}>
+      {limpia}
+    </span>
+  );
+}
+
+function Identidad({ activo, corridaId }: { activo: boolean; corridaId: number }) {
+  const [datos, setDatos] = useState<any>(null);
+
+  useEffect(() => {
+    let vivo = true;
+    async function leer() {
+      try {
+        const r = await fetch("/api/hubble");
+        const d = await r.json();
+        if (vivo) setDatos(d);
+      } catch { /* es contexto, no puede tumbar la demo */ }
+    }
+    leer();
+    const t = setInterval(leer, activo ? 4000 : 15000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [activo, corridaId]);
+
+  const vistos = podsVistos(datos?.flujos ?? []);
+  const conPolitica = vistos.filter(
+    (v) => v.etiquetas.some((e) => e.replace(/^k8s:/, "") === ETIQUETA_POLITICA));
+  // Identidades distintas entre los que la politica cubre. En este cluster
+  // son varias, y decirlo es justamente el punto.
+  const identidades = new Set(
+    conPolitica.map((v) => v.identidad).filter((n) => n != null));
+
+  return (
+    <div className="panel" style={{ marginTop: 18 }}>
+      <div style={{ fontWeight: 600 }}>
+        Quién habla con quién, no qué IP habla con qué IP
+        <Info>
+          La IP de un pod cambia cada vez que se reinicia o se reprograma, así
+          que una regla escrita sobre direcciones deja de proteger sin avisar.
+          La identidad de Cilium sale de las etiquetas, y las etiquetas no
+          cambian al reiniciar.
+        </Info>
+      </div>
+
+      {!datos?.hay && (
+        <p className="tenue" style={{ fontSize: 13, margin: "6px 0 0" }}>
+          {datos?.motivo ?? "consultando a Hubble…"}
+        </p>
+      )}
+
+      {datos?.hay && vistos.length === 0 && (
+        <p className="suave" style={{ fontSize: "var(--texto-chico)", margin: "6px 0 0" }}>
+          Hubble todavía no ha visto tráfico. Lanza un caso.
+        </p>
+      )}
+
+      {vistos.length > 0 && (
+        <>
+          <p className="suave" style={{
+            margin: "4px 0 10px", fontSize: "var(--texto-chico)",
+          }}>
+            Lo que Hubble acaba de ver, por pod: su IP, su número de identidad
+            y las etiquetas de las que ese número sale.
+          </p>
+
+          {vistos.map((v) => (
+            <div key={v.pod} style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1.4fr)",
+              gap: 10, alignItems: "center",
+              padding: "8px 10px", marginTop: 6,
+              borderRadius: 6, background: "var(--fondo)",
+              border: "1px solid var(--borde)",
+            }}>
+              <div style={{ fontFamily: "var(--fuente-mono)", fontSize: 12 }}>
+                <div style={{ color: "var(--texto)" }}>{v.pod}</div>
+                {/* LA IP, EN GRIS Y TACHADA DE INTENCION.
+                    Es el dato que la lamina llama inutil: cambia al
+                    reiniciar. Se ensena, porque negarselo a la sala seria
+                    pedirle que confie. */}
+                <div className="tenue">{v.ip ?? "sin IP en el flujo"}</div>
+              </div>
+
+              <div style={{ fontFamily: "var(--fuente-mono)", fontSize: 12 }}>
+                {v.identidad != null ? (
+                  <>
+                    <div className="tenue" style={{ fontSize: 11 }}>identidad</div>
+                    <div style={{ color: "var(--cisco-cian)", fontWeight: 700 }}>
+                      {v.identidad}
+                    </div>
+                  </>
+                ) : (
+                  <span className="tenue">sin identidad</span>
+                )}
+              </div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {v.etiquetas.length > 0
+                  ? v.etiquetas.map((e) => <Etiqueta key={e} texto={e} />)
+                  : <span className="tenue" style={{ fontSize: 12 }}>
+                      Hubble no mandó etiquetas de este pod
+                    </span>}
+              </div>
+            </div>
+          ))}
+
+          {/* EL REMATE, y es donde esta pantalla se aparta de la lamina.
+              La lamina dice "3 pods, 1 identidad". Aqui son varias, porque
+              cada agente lleva su propio `app`. El argumento no cambia: la
+              regla no se escribe sobre la identidad ni sobre la IP, se
+              escribe sobre la etiqueta que comparten. */}
+          {conPolitica.length > 0 && (
+            <p style={{
+              margin: "12px 0 0", fontSize: "var(--texto-chico)",
+              borderLeft: "3px solid var(--cisco-cian)", paddingLeft: 10,
+            }}>
+              <strong>{conPolitica.length} pods</strong>
+              {identidades.size > 0 && <> · <strong>{identidades.size} identidades</strong></>}
+              {" "}· <strong>una regla</strong>.{" "}
+              <span className="suave">
+                La política está escrita sobre <code>{ETIQUETA_POLITICA}</code>,
+                que los tres comparten. Ni una IP aparece en ella — y por eso
+                sigue valiendo cuando un pod se reinicia y le toca otra.
+              </span>
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Red({ activo, corridaId }: { activo: boolean; corridaId: number }) {
   const [datos, setDatos] = useState<any>(null);
 
