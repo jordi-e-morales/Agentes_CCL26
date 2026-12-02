@@ -227,10 +227,21 @@ export default function App() {
             la pantalla dice eso sola antes de que nadie lo explique. */}
         {segmento === 1 && (
           <>
-            {/* EL MODELO PRIMERO, LOS AGENTES DEBAJO. El orden es el argumento:
-                una cosa arriba, tres debajo, y las tres salen de la de arriba. */}
+            {/* LOS TRES PROMPTS ARRIBA, EL MODELO DEBAJO. El orden ES el
+                argumento, y se invirtio el 2026-12-02.
+
+                Antes iba el modelo primero: "una cosa arriba, tres debajo, y
+                las tres salen de la de arriba". Es un argumento valido, pero
+                se lee como DERIVACION -del modelo salen tres agentes- y lo
+                que la sesion quiere decir es lo contrario: que los tres son
+                el mismo. La lamina 7 del deck lo dibuja asi, tres cajas de
+                prompt que bajan a una sola caja de modelo, y funciona mejor.
+
+                El panel de los prompts termina en tres lineas que convergen
+                hacia abajo, asi que este orden no es preferencia: si se
+                invierte, las flechas apuntan a la nada. */}
+            <Prompts convergen />
             <Modelo />
-            <Prompts />
           </>
         )}
 
@@ -652,15 +663,52 @@ function Herramienta({ ev }: { ev: Extract<Evento, { tipo: "herramienta" }> }) {
  * cambia un prompt y esta pantalla no lo refleja, estaria mintiendo sobre lo
  * unico que la sesion afirma que importa.
  */
-function Prompts() {
+/* ---------------------------------------------------------------------------
+ * TRES PROMPTS, UN MODELO.
+ *
+ * ESTE PANEL ES UN ARGUMENTO, NO UNA LISTA, y por eso la disposicion importa
+ * tanto como el contenido.
+ *
+ * Antes era un acordeon: tres botones, y el prompt de uno a la vez detras de
+ * un clic. Con eso el insight #1 -"un agente no es un modelo"- hay que
+ * ARMARLO mentalmente: ver uno, acordarse, ver otro, comparar de memoria. El
+ * CLAUDE.md dice que la razon de ser de la v2 frente a la v1 es justamente no
+ * obligar a eso.
+ *
+ * Ahora los tres se ven a la vez y convergen hacia abajo, al panel del
+ * modelo. La pantalla dice "tres arriba, uno abajo" antes de que nadie lo
+ * explique — que es lo que hace la lamina 7 del deck, solo que aqui los
+ * prompts son los de verdad, leidos de malla/agente.py.
+ *
+ * Y la regla 3: lo que DIFIERE se marca solo. Los tres prompts empiezan igual
+ * ("Eres el ...") y lo unico que cambia es una palabra en mayusculas. Esa
+ * palabra se resalta, en vez de dejar que alguien la busque.
+ * ------------------------------------------------------------------------- */
+
+/* La palabra en MAYUSCULAS que nombra el rol, resaltada dentro del texto.
+ *
+ * Se busca en el texto en vez de usar `d.rol`, a proposito: asi lo que se
+ * resalta es lo que el prompt DICE, no lo que la interfaz cree que dice. Si
+ * alguien cambia el prompt y el rol deja de coincidir, se nota en pantalla.
+ */
+function conRolResaltado(texto: string) {
+  const partes = texto.split(/([A-ZÁÉÍÓÚÑ]{4,})/g);
+  return partes.map((p, i) =>
+    /^[A-ZÁÉÍÓÚÑ]{4,}$/.test(p)
+      ? <strong key={i} style={{ color: "var(--cisco-cian)" }}>{p}</strong>
+      : <span key={i}>{p}</span>
+  );
+}
+
+function Prompts({ convergen = false }: { convergen?: boolean }) {
   const [datos, setDatos] = useState<any[]>([]);
   const [abierto, setAbierto] = useState<string | null>(null);
 
   // EL CATCH VACIO ERA UNA TRAMPA.
   //
-  // Antes esto era `.catch(() => {})`, asi que si el endpoint reventaba el panel
-  // se quedaba en "cargando…" para siempre. Y "cargando…" eterno no distingue
-  // "va lento" de "reventó": mandaba a esperar en vez de a mirar el error.
+  // Antes esto era `.catch(() => {})`, asi que si el endpoint reventaba el
+  // panel se quedaba en "cargando…" para siempre. Y "cargando…" eterno no
+  // distingue "va lento" de "reventó": manda a esperar en vez de a mirar.
   const [fallo, setFallo] = useState<string | null>(null);
   useEffect(() => {
     fetch("/api/prompts")
@@ -672,10 +720,12 @@ function Prompts() {
       .catch((e) => setFallo(String(e.message || e)));
   }, []);
 
+  const expandido = datos.find((d) => d.rol === abierto);
+
   return (
     <div className="panel" style={{ marginTop: 18 }}>
       <div style={{ fontWeight: 600 }}>
-        Identidad de los Agentes
+        Tres prompts, un modelo
         <Info>
           Los tres corren sobre los mismos pesos, en la misma GPU, y salen de
           la misma imagen. No hay tres modelos. Lo que los separa cabe en su
@@ -683,6 +733,7 @@ function Prompts() {
           ninguna herramienta; los otros dos llegan a las seis.
         </Info>
       </div>
+
       {fallo && (
         <p style={{
           fontSize: 13, color: "var(--aviso)", fontFamily: "var(--fuente-mono)",
@@ -693,99 +744,182 @@ function Prompts() {
       )}
       {!fallo && datos.length === 0 &&
         <p className="tenue" style={{ fontSize: 13 }}>cargando…</p>}
-      {datos.map((d) => (
-        <div key={d.rol} style={{ marginTop: 10 }}>
-          <button
-            onClick={() => setAbierto(abierto === d.rol ? null : d.rol)}
-            style={{
-              width: "100%", textAlign: "left", cursor: "pointer",
-              background: abierto === d.rol ? "var(--panel-alto)" : "transparent",
-              border: "1px solid var(--borde)", borderRadius: 6,
-              color: "var(--texto)", padding: "8px 12px",
-              fontSize: "var(--texto-chico)", fontFamily: "var(--fuente)",
-            }}
-          >
-            {abierto === d.rol ? "▾" : "▸"} {d.rol}
-          </button>
-          {abierto === d.rol && (
-            <>
-              <textarea className="prompt" rows={9} value={d.prompt} readOnly
-                        style={{ marginTop: 8 }} />
-              <p className="tenue" style={{ fontSize: 12, margin: "4px 0 0" }}>
-                solo lectura
-              </p>
 
-              {/* LAS HERRAMIENTAS A LAS QUE LLEGA.
-                  Es la otra mitad de "que hace distinto a un agente": no solo
-                  el prompt, tambien lo que puede tocar. El orquestador corre
-                  sobre el mismo modelo y esta lista le sale vacia. */}
-              <div style={{ marginTop: 10 }}>
-                <div className="tenue" style={{ fontSize: 12, marginBottom: 4 }}>
-                  herramientas a las que llega
+      {/* LOS TRES, A LA VEZ. `auto-fit` para que esto siga funcionando en el
+          lateral del segmento 0, que es bastante mas estrecho que la columna
+          central del segmento 1. */}
+      {datos.length > 0 && (
+        <div style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))",
+          gap: 10, marginTop: 12,
+        }}>
+          {datos.map((d) => {
+            // Las primeras lineas con contenido: ahi esta la definicion del
+            // rol, que es lo unico que de verdad cambia entre los tres.
+            const arranque = String(d.prompt || "")
+              .split("\n").map((l: string) => l.trim()).filter(Boolean)
+              .slice(0, 3).join(" ").slice(0, 190);
+            const actuan = (d.herramientas ?? []).filter((h: any) => h.actua).length;
+            const total = (d.herramientas ?? []).length;
+
+            return (
+              <div key={d.rol} style={{
+                border: `1px solid ${abierto === d.rol ? "var(--cisco-cian)" : "var(--borde)"}`,
+                borderRadius: 8, padding: "10px 12px",
+                background: "var(--fondo)",
+                display: "flex", flexDirection: "column", gap: 8,
+              }}>
+                <div style={{ fontWeight: 700, fontSize: "var(--texto-chico)" }}>
+                  {d.rol}
                 </div>
 
-                {d.nota && (
-                  <p className="suave" style={{
-                    fontSize: "var(--texto-chico)", margin: "0 0 6px",
-                    borderLeft: "3px solid var(--cisco-cian)", paddingLeft: 10,
-                  }}>
-                    {d.nota}
-                  </p>
-                )}
+                <div style={{
+                  fontFamily: "var(--fuente-mono)", fontSize: 12,
+                  lineHeight: 1.45, color: "var(--texto-suave)", flex: 1,
+                }}>
+                  {conRolResaltado(arranque)}…
+                </div>
 
-                {/* TRES ESTADOS, NO DOS. El tercero costo un rato:
-                    si el backend es viejo no manda `herramientas` NI
-                    `herramientas_fallo`, asi que el panel se quedaba mudo y
-                    parecia que la funcion no existia. Un hueco en blanco es el
-                    peor mensaje de error posible. */}
-                {d.herramientas_fallo && (
-                  <p className="tenue" style={{ fontSize: 12, margin: 0 }}>
-                    {d.herramientas_fallo}
-                  </p>
-                )}
-                {!d.herramientas && !d.herramientas_fallo && !d.nota && (
-                  <p style={{
-                    fontSize: 12, margin: 0, color: "var(--aviso)",
-                    fontFamily: "var(--fuente-mono)",
-                  }}>
-                    el backend no mandó la lista — ¿reiniciaste ui/servidor.py?
-                  </p>
-                )}
-
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                  {(d.herramientas ?? []).map((h: any) => (
-                    <span
-                      key={h.nombre}
-                      title={h.descripcion}
-                      style={{
-                        fontFamily: "var(--fuente-mono)", fontSize: 12,
-                        padding: "3px 8px", borderRadius: 5,
-                        // Las dos que ACTUAN se marcan solas. Regla 3: la
-                        // diferencia se resalta, no se deja buscar.
-                        background: h.actua ? "#2A0F12" : "var(--fondo)",
-                        border: `1px solid ${h.actua ? "var(--bloqueo)" : "var(--borde)"}`,
-                        color: h.actua ? "var(--bloqueo)" : "var(--texto-suave)",
-                        fontWeight: h.actua ? 700 : 400,
-                      }}
-                    >
-                      {h.nombre}
+                {/* CUANTAS HERRAMIENTAS ALCANZA, en una linea.
+                    El orquestador da cero, y esa es la otra mitad del
+                    argumento: mismo modelo, permisos distintos. Los nombres
+                    se quedan para el detalle de abajo; aqui estorbarian. */}
+                <div style={{ fontSize: 12 }}>
+                  {total === 0 ? (
+                    <span className="tenue">ninguna herramienta</span>
+                  ) : (
+                    <span className="suave">
+                      {total} herramientas
+                      {actuan > 0 && (
+                        <>
+                          {" · "}
+                          <strong style={{ color: "var(--bloqueo)" }}>
+                            {actuan} actúan
+                          </strong>
+                        </>
+                      )}
                     </span>
-                  ))}
+                  )}
                 </div>
 
-                {(d.herramientas ?? []).some((h: any) => h.actua) && (
-                  <p className="tenue" style={{ fontSize: 12, margin: "8px 0 0" }}>
-                    En rojo, las que <strong>actúan</strong>: una cierra el caso,
-                    la otra ejecuta un proceso. La política de red no puede
-                    concederle unas y negarle otras — las seis viajan por
-                    el mismo <code>POST /mcp</code>.
-                  </p>
-                )}
+                <button
+                  onClick={() => setAbierto(abierto === d.rol ? null : d.rol)}
+                  style={{
+                    cursor: "pointer", textAlign: "left",
+                    background: "transparent", border: "none", padding: 0,
+                    color: "var(--cisco-cian-suave)",
+                    fontFamily: "var(--fuente)", fontSize: 12,
+                  }}
+                >
+                  {abierto === d.rol ? "▾ ocultar" : "▸ prompt completo"}
+                </button>
               </div>
-            </>
+            );
+          })}
+        </div>
+      )}
+
+      {/* EL PROMPT COMPLETO VA ABAJO Y A TODO LO ANCHO.
+          Expandirlo dentro de su columna de 165px seria ilegible, y a cuatro
+          metros directamente inutil. */}
+      {expandido && (
+        <div style={{ marginTop: 12 }}>
+          <div className="tenue" style={{ fontSize: 12, marginBottom: 4 }}>
+            prompt de <strong>{expandido.rol}</strong>, leído de malla/agente.py
+          </div>
+          <textarea className="prompt" rows={10} value={expandido.prompt} readOnly />
+
+          {/* LAS HERRAMIENTAS A LAS QUE LLEGA.
+              Es la otra mitad de "que hace distinto a un agente": no solo el
+              prompt, tambien lo que puede tocar. */}
+          {expandido.nota && (
+            <p className="suave" style={{
+              fontSize: "var(--texto-chico)", margin: "8px 0 6px",
+              borderLeft: "3px solid var(--cisco-cian)", paddingLeft: 10,
+            }}>
+              {expandido.nota}
+            </p>
+          )}
+          {expandido.herramientas_fallo && (
+            <p className="tenue" style={{ fontSize: 12, margin: "8px 0 0" }}>
+              {expandido.herramientas_fallo}
+            </p>
+          )}
+          {/* TRES ESTADOS, NO DOS. Si el backend es viejo no manda
+              `herramientas` NI `herramientas_fallo`, y un hueco en blanco es
+              el peor mensaje de error posible. */}
+          {!expandido.herramientas && !expandido.herramientas_fallo
+            && !expandido.nota && (
+            <p style={{
+              fontSize: 12, margin: "8px 0 0", color: "var(--aviso)",
+              fontFamily: "var(--fuente-mono)",
+            }}>
+              el backend no mandó la lista — ¿reiniciaste ui/servidor.py?
+            </p>
+          )}
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
+            {(expandido.herramientas ?? []).map((h: any) => (
+              <span
+                key={h.nombre}
+                title={h.descripcion}
+                style={{
+                  fontFamily: "var(--fuente-mono)", fontSize: 12,
+                  padding: "3px 8px", borderRadius: 5,
+                  // Las dos que ACTUAN se marcan solas. Regla 3: la diferencia
+                  // se resalta, no se deja buscar.
+                  background: h.actua ? "#2A0F12" : "var(--fondo)",
+                  border: `1px solid ${h.actua ? "var(--bloqueo)" : "var(--borde)"}`,
+                  color: h.actua ? "var(--bloqueo)" : "var(--texto-suave)",
+                  fontWeight: h.actua ? 700 : 400,
+                }}
+              >
+                {h.nombre}
+              </span>
+            ))}
+          </div>
+
+          {(expandido.herramientas ?? []).some((h: any) => h.actua) && (
+            <p className="tenue" style={{ fontSize: 12, margin: "8px 0 0" }}>
+              En rojo, las que <strong>actúan</strong>: una cierra el caso, la
+              otra ejecuta un proceso. La política de red no puede concederle
+              unas y negarle otras — las seis viajan por el mismo{" "}
+              <code>POST /mcp</code>.
+            </p>
           )}
         </div>
-      ))}
+      )}
+
+      {/* LA CONVERGENCIA, Y POR QUE ES CONDICIONAL.
+          Tres lineas que bajan y se juntan en una. Es el unico adorno de este
+          panel y se gana el sitio: es la frase "y los tres son el mismo
+          modelo" dicha sin texto.
+
+          Solo se dibuja con `convergen`, o sea en el segmento 1, que es el
+          unico sitio donde el panel del modelo va justo debajo. En la vista
+          "Todo" este panel vive en el lateral y debajo tiene el del kernel:
+          las flechas apuntarian a algo que no es el modelo, y una flecha que
+          apunta a lo que no es, miente. */}
+      {datos.length > 0 && convergen && (
+        <div aria-hidden style={{ marginTop: 10 }}>
+          <svg viewBox="0 0 300 34" width="100%" height="34"
+               preserveAspectRatio="none" style={{ display: "block" }}>
+            <path d="M50 0 V10 Q50 19 150 19 M150 0 V19 M250 0 V10 Q250 19 150 19 M150 19 V29"
+                  fill="none" stroke="var(--borde-vivo)" strokeWidth="1.5"
+                  opacity="0.55" vectorEffect="non-scaling-stroke" />
+            <path d="M144 25 L150 33 L156 25" fill="none"
+                  stroke="var(--borde-vivo)" strokeWidth="1.5" opacity="0.55"
+                  vectorEffect="non-scaling-stroke" />
+          </svg>
+          <p className="suave" style={{
+            margin: "2px 0 0", textAlign: "center",
+            fontSize: "var(--texto-chico)",
+          }}>
+            Lo único que los separa está arriba. Abajo, es el mismo.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
